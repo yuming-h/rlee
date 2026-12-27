@@ -1,0 +1,2297 @@
+1          /* cap input rows for the captured run */
+2          options obs=100;
+NOTE: Option OBS changed to 100.
+3
+4
+5          /*-------------------------------------*/
+6          /* Tutorial
+7          /*-------------------------------------*/
+8
+9
+10
+11
+12
+13         /*-----------------------------------------------------------*
+14          em_asymptotic()
+15          ==============
+16
+17         	Main macro to compute the mles
+18         	alpha_k, p_k and lambda_k for
+19         	k=1,...,in_num_classes
+20
+21          	-in_sample: frequency dataset with variables
+22         			n_i and freq
+23         			-n_i: number of neighbours
+24         			-freq: number of records with n_i
+25         				 neighbours
+26         	-in_num_classes: number of classes, a scalar
+27         	-in_num_iter: number of iterations of the EM,
+28         				a scalar
+29         	-out_mles: dataset giving the estimates
+30         				and the log-likelihood, with one row and the
+31         				variables alpha_k, p_k and lambda_k
+32         				for k=1,...,in_num_classes
+33         *-----------------------------------------------------------*/
+34
+35         %macro em_asymptotic(in_sample=,
+36         					 in_num_classes=,
+37         					 in_num_iter=,
+38         					 out_mles=);
+39
+40         %local k iter;
+41
+42         data init_estimates;
+43          alpha_1=1.0;
+44          p_1=0.7;
+45          lambda_1=2.0;
+46          output;
+47         run;
+48
+49         data estimates_M_step;
+50          set init_estimates;
+51         run;
+52
+53         %do iter=1 %to &in_num_iter.;
+54
+55          proc sql;
+56           create table sample_E_step_0 as
+57           select a.*,b.*
+58           from &in_sample.(keep=n_i freq) as a, estimates_M_step as b;
+59          quit;
+60
+61         data sample_E_step_1;
+62
+63          set sample_E_step_0;
+64
+65          if n_i eq 0 then do;
+66           %do k=1 %to &in_num_classes.;
+67            p_n_i_&k.=(1-p_&k.)*exp(-lambda_&k.);
+68           %end;
+69          end;
+70          else do;
+71           %do k=1 %to &in_num_classes.;
+72            p_n_i_&k.=(p_&k.+(1-p_&k.)*lambda_&k./n_i)*PDF('POISSON',n_i-1,lambda_&k.);
+73           %end;
+74          end;
+75
+76          %if &in_num_classes.=1 %then %do;
+77           total=alpha_1*p_n_i_1;
+78          %end;
+79          %else %do;
+80           total=alpha_1*p_n_i_1 + %do k=2 %to &in_num_classes.; + alpha_&k.*p_n_i_&k. %end;;
+81          %end;
+82
+83           %do k=1 %to &in_num_classes.;
+84            E_c_&k.=alpha_&k.*p_n_i_&k./total;
+85            E_n_i_1_&k.=n_i*p_&k./(n_i*p_&k.+(1-p_&k.)*lambda_&k.);
+86            E_n_i_2_&k.=n_i*((n_i-1)*p_&k.+(1-p_&k.)*lambda_&k.)/(n_i*p_&k.+(1-p_&k.)*lambda_&k.);
+87           %end;
+88          run;
+89
+90          %if &in_num_classes.=1 %then %do;
+91           proc sql;
+92            create table estimates_M_step as
+93            select sum(freq*E_c_1)/sum(freq) as alpha_1, sum(freq*E_c_1*E_n_i_1_1)/sum(freq*E_c_1) as p_1,
+94            sum(freq*E_c_1*E_n_i_2_1)/sum(freq*E_c_1) as lambda_1
+95            from sample_E_step_1;
+96           quit;
+97          %end;
+98          %else %do;
+99           proc sql;
+100           create table estimates_M_step as
+101           select sum(freq*E_c_1)/sum(freq) as alpha_1, sum(freq*E_c_1*E_n_i_1_1)/sum(freq*E_c_1) as p_1,
+102           sum(freq*E_c_1*E_n_i_2_1)/sum(freq*E_c_1) as lambda_1
+103           %do k=2 %to &in_num_classes.; , sum(freq*E_c_&k.)/sum(freq) as alpha_&k., sum(freq*E_c_&k.*E_n_i_1_&k.)/sum(freq*E_c_&k.) as p_&k.,
+104           sum(freq*E_c_&k.*E_n_i_2_&k.)/sum(freq*E_c_&k.) as lambda_&k.  %end;
+105           from sample_E_step_1;
+106          quit;
+107         %end;
+108
+109         %end;
+110
+111         data &out_mles.;
+112          set estimates_M_step;
+113          %if &in_num_classes.=1 %then %do;
+114           p		= p_1;
+115           lambda	= lambda_1;
+116          %end;
+117          %else %do;
+118           p		= alpha_1*p_1 %do k=2 %to &in_num_classes.; + alpha_&k.*p_&k. %end;;
+119           lambda	= alpha_1*lambda_1 %do k=2 %to &in_num_classes.; + alpha_&k.*lambda_&k. %end;;
+120          %end;
+121         run;
+122
+123        %mend em_asymptotic;
+124
+125        /*-------------------------------------*/
+126        /* Simulate homogeneous data
+127        /*-------------------------------------*/
+128
+129        %let randseed=100;
+130        %let p=0.9;
+131        %let lambda=1.0;
+132        %let N=1000;
+133
+134        data all_nis;
+135         call streaminit(&randseed.);
+136         do i=1 to &N.;
+137          n_i=rand('BERNOULLI',&p.)+rand('POISSON',&lambda.);
+138          output;
+139         end;
+140        run;
+
+NOTE: The data set WORK.ALL_NIS has 1000 observations and 2 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+141
+142        proc sql;
+143         create table sample as
+144         select n_i, count(*) as freq
+145         from all_nis group by n_i;
+NOTE: Table WORK.SAMPLE created, with 6 rows and 2 columns.
+146        quit;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+147
+148        %em_asymptotic( in_sample=sample,
+149        				in_num_classes=1,
+150        				in_num_iter=100,
+151        				out_mles=mles);
+
+NOTE: The data set WORK.INIT_ESTIMATES has 1 observations and 3 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+
+NOTE: There were 1 observations read from the data set WORK.INIT_ESTIMATES.
+NOTE: The data set WORK.ESTIMATES_M_STEP has 1 observations and 3 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.03 seconds
+      cpu time            0.03 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.05 seconds
+      cpu time            0.05 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.04 seconds
+      cpu time            0.04 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.04 seconds
+      cpu time            0.04 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.03 seconds
+      cpu time            0.03 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: Table WORK.SAMPLE_E_STEP_0 created, with 6 rows and 5 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+
+NOTE: There were 6 observations read from the data set WORK.SAMPLE_E_STEP_0.
+NOTE: The data set WORK.SAMPLE_E_STEP_1 has 6 observations and 10 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+NOTE: Table WORK.ESTIMATES_M_STEP created, with 1 rows and 3 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+
+NOTE: There were 1 observations read from the data set WORK.ESTIMATES_M_STEP.
+NOTE: The data set WORK.MLES has 1 observations and 5 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+152
+153        proc print data=mles; run;
+
+NOTE: There were 1 observations read from the data set WORK.MLES.
+NOTE: PROCEDURE PRINT used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+

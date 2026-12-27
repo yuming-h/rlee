@@ -1,0 +1,7 @@
+                                                   The Jenner System               07:56 Sunday, December 27, 2026     1
+
+                                      alpha_
+                               Obs       1          p_1    lambda_1          p     lambda
+
+                                1        1      0.97544     0.88456    0.97544    0.88456
+

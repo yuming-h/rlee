@@ -1,0 +1,18 @@
+{
+  "_captured_at": "2026-12-27T07:56:40.216704Z",
+  "_captured_run_id": "r_13a0d879865c4e24940aceb3c29e352f",
+  "status": "ok",
+  "exit_code": 0,
+  "log_contains": [
+    "NOTE: The data set WORK.MLES has 1 observations and 5 variables.",
+    "NOTE: There were 1 observations read from the data set WORK.MLES."
+  ],
+  "log_does_not_contain": [
+    "ERROR:",
+    "[JENNER-ERROR"
+  ],
+  "diagnostics": {
+    "parse_warnings": [],
+    "runtime_warnings": []
+  }
+}
