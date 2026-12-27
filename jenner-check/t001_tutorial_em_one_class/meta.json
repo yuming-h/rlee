@@ -1,0 +1,7 @@
+{
+  "bundle": "t001_tutorial_em_one_class",
+  "source_file": "pgm/tutorial.sas",
+  "source_blob_sha": "f292c5a6975088fe2b4e22481f717a8986615fd6",
+  "source_commit": "10bdaa6de01dc0eb3ec1cd15d6e9319d38036e04",
+  "notes": "Tutorial run of em_asymptotic() on simulated homogeneous data (N=1000, p=0.9, lambda=1.0). The %include of pgm/em_macro.sas is replaced by the macro definition itself, and the local libname and proc printto file redirections are dropped; a proc print of the estimates is appended."
+}
